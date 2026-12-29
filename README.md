@@ -16,6 +16,14 @@ python main.py
 
 Press **Up** to increase and **Down** to decrease the value. Press **Space** to simulate the encoder button and restart the app with the value reset. Press **Escape** or close the window to exit. For fullscreen, run `python main.py --fullscreen`. Run `deactivate` when finished. GPIO packages and hardware are not needed on the Mac. On other computers, `python main.py --simulate` explicitly enables the same keyboard mode. Raspberry Pi service runs normally with GPIO.
 
+## Effect responsiveness
+
+The effect shows a low-resolution preview first and prepares the other encoder positions in the background. Cached positions respond without another render. By default it keeps the preview image stable after you stop turning; optional full-resolution refinement can produce a visible change because the two resolutions generate different detail. Images blend together as you turn; the first pass through the positions may take longer until the previews are ready. Preparation temporarily uses CPU and memory.
+
+In `effect.json`, `render.preview_resolution` controls preview detail (128–640, no larger than `resolution`), and `render.transition_seconds` controls the blend duration (0–5 seconds). The defaults are 320 pixels and 0.25 seconds. `render.steps_per_state` defaults to 10, so ten encoder clicks cover the change that previously took one click; raise it for smaller changes or lower it for larger ones. `render.refine_full_resolution` defaults to `false`; setting it to `true` enables full-resolution rendering after the encoder rests, which can visibly change the texture. Press **R** to reload settings and **D** to show diagnostics. The Pi can use its own persistent `~/exhibition/effect.json`; copy the release's file there to customize it without Git updates replacing your changes. On the Mac you can hold Up or Down to repeat.
+
+The effect is a provisional reconstruction of the expanded TouchDesigner project; a reference render is still needed to verify the visual match. Test responsiveness on the Pi with its actual display and projector.
+
 ## Projection and output calibration
 
 The app draws its content onto a square canvas sized to the display, from 640 to 1920 pixels by default. `output.py` is a separate layer that masks the canvas to a circle and maps it to a four-corner quadrilateral on the display. The area outside the mapped image is black. The circle is enabled by default. On a projector, black still emits some light depending on the projector's black level and ambient lighting.

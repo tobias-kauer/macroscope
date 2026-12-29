@@ -9,6 +9,7 @@ log = logging.getLogger(__name__)
 def run(simulate=False, fullscreen=True, calibrate=False, debug=False):
     events = queue.SimpleQueue()
     pygame.init()
+    pygame.key.set_repeat(250, 60)
     enc = None
     effect = None
     try:
@@ -29,9 +30,11 @@ def run(simulate=False, fullscreen=True, calibrate=False, debug=False):
         if not simulate:
             from encoder import Encoder
             enc = Encoder(lambda n: events.put(('step', n)), lambda: events.put(('restart', 0)))
-        value, direction = 0, 'Turn encoder'
+        value, direction = float(effect.config['render']['encoder_min']), 'Turn encoder'
         effect.request(value)
         effect_surface = None
+        fade_from = None
+        fade_started = 0.0
         scene_changed = True
         clock = pygame.time.Clock()
         started = time.monotonic()
@@ -59,39 +62,65 @@ def run(simulate=False, fullscreen=True, calibrate=False, debug=False):
                     output.dirty = True
                 if event.type == pygame.KEYDOWN and event.key == pygame.K_r:
                     if effect.reload():
+                        bounds = effect.config['render']
+                        low, high = int(bounds['encoder_min']), int(bounds['encoder_max'])
+                        value = low + ((value - low) % (high - low + 1))
                         effect.request(value)
                     output.dirty = True
                 if simulate and event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_UP: events.put(('step', 1))
                     elif event.key == pygame.K_DOWN: events.put(('step', -1))
                     elif event.key == pygame.K_SPACE: events.put(('restart', 0))
+            encoder_changed = False
             while not events.empty():
                 kind, n = events.get()
                 if kind == 'restart': return 75
                 settings = effect.config['render']
                 low, high = int(settings['encoder_min']), int(settings['encoder_max'])
-                value = low + (value + n - low) % (high - low + 1)
+                step = 1.0 / int(settings.get('steps_per_state', 10))
+                value = round(low + (value + n * step - low) % (high - low + 1), 8)
                 direction = 'Clockwise' if n > 0 else 'Counterclockwise'
+                encoder_changed = True
+            if encoder_changed:
                 effect.request(value)
             image = effect.poll()
             if image is not None:
                 rows, cols = image.shape[:2]
-                effect_surface = pygame.image.frombuffer(image.tobytes(), (cols, rows), 'RGB').convert()
+                incoming = pygame.image.frombuffer(image.tobytes(), (cols, rows), 'RGB').convert()
+                incoming = pygame.transform.smoothscale(incoming, (w, h))
+                fade_from = canvas.copy() if effect_surface is not None else None
+                effect_surface = incoming
+                fade_started = time.monotonic()
                 scene_changed = True
-            if scene_changed:
+            duration = float(effect.config['render'].get('transition_seconds', .25))
+            if fade_from is not None:
+                progress = min(1.0, (time.monotonic() - fade_started) / max(.001, duration))
+                if progress >= 1 or duration == 0:
+                    fade_from = None
+                    effect_surface.set_alpha(None)
+                    canvas.blit(effect_surface, (0, 0))
+                else:
+                    # Smoothstep avoids abrupt starts and stops when switching states.
+                    progress = progress * progress * (3 - 2 * progress)
+                    canvas.blit(fade_from, (0, 0))
+                    effect_surface.set_alpha(round(255 * progress))
+                    canvas.blit(effect_surface, (0, 0))
+                scene_changed = True
+            elif scene_changed:
                 if effect_surface is None:
                     canvas.fill((27, 77, 114))
                     text = small.render('Generating image...', True, 'white')
                     canvas.blit(text, text.get_rect(center=(w//2, h//2)))
                 else:
-                    pygame.transform.smoothscale(effect_surface, (w, h), canvas)
+                    effect_surface.set_alpha(None)
+                    canvas.blit(effect_surface, (0, 0))
             if debug and time.monotonic() >= next_debug_update:
                 next_debug_update = time.monotonic() + 1
                 output.debug_lines = [
                     'DEBUG [D hides]   loop %.1f FPS   input: %s' % (clock.get_fps(), 'keyboard' if simulate else 'GPIO'),
                     'value: %s   last: %s   output: %sx%s   scene: %sx%s' % (value, direction, output.width, output.height, w, h),
                     'circle: %s   calibration: %s   Tab: adjust' % (output.settings['circle'], output.path),
-                    'effect: %s   reload [R]   %s' % (effect.path, effect.error or 'OK'),
+                    'effect: %s   reload [R]   %s' % (effect.path, effect.error or effect.quality),
                 ]
                 output.dirty = True
             output.present(scene_changed=scene_changed)

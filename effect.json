@@ -4,8 +4,12 @@
     "max_octaves": 5,
     "seed": 23,
     "encoder_min": 0,
-    "encoder_max": 20,
-    "period_floor": 0.08
+    "encoder_max": 40,
+    "period_floor": 0.08,
+    "preview_resolution": 320,
+    "transition_seconds": 0.25,
+    "steps_per_state": 10,
+    "refine_full_resolution": false
   },
   "nodes": {
     "blur1": {

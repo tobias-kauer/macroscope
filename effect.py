@@ -1,7 +1,10 @@
 """Approximation of the expanded stromatolites TOP network, rendered on demand."""
 import json
 import logging
+import math
 import threading
+import time
+from collections import OrderedDict
 from pathlib import Path
 import cv2
 import numpy as np
@@ -12,8 +15,15 @@ class Effect:
     def __init__(self, config_path):
         self.path = Path(config_path)
         self.lock = threading.Lock()
-        self.event = threading.Event()
+        self.condition = threading.Condition(self.lock)
         self.request_id = 0
+        self.config_version = 0
+        self.current = None
+        self.preview_cache = {}
+        self.high_cache = OrderedDict()
+        self.failed_high = None
+        self.last_request = 0.0
+        self.quality = 'waiting' 
         self.result = None
         self.closed = False
         self.error = None
@@ -31,6 +41,14 @@ class Effect:
             raise ValueError('invalid encoder range')
         if float(data['render']['period_floor']) <= 0:
             raise ValueError('period_floor must be positive')
+        if not 128 <= int(data['render'].get('preview_resolution', min(320, size))) <= min(size, 640):
+            raise ValueError('preview_resolution must be between 128 and the smaller of resolution or 640')
+        if not 0 <= float(data['render'].get('transition_seconds', 0.25)) <= 5:
+            raise ValueError('transition_seconds must be between 0 and 5')
+        if not 1 <= int(data['render'].get('steps_per_state', 10)) <= 100:
+            raise ValueError('steps_per_state must be between 1 and 100')
+        if not isinstance(data['render'].get('refine_full_resolution', False), bool):
+            raise ValueError('refine_full_resolution must be true or false')
         if not isinstance(data['nodes'], dict) or any(not isinstance(v, dict) for v in data['nodes'].values()):
             raise ValueError('nodes must contain objects')
         palette = np.asarray(data.get('palette', [[.035,.055,.065],[.14,.23,.25],[.4,.49,.43],[.72,.72,.57],[.95,.91,.77]]), dtype=np.float32)
@@ -50,15 +68,50 @@ class Effect:
             self.error = str(exc)
             LOG.warning('Effect config rejected: %s', exc)
             return False
-        with self.lock: self.config = cfg
+        with self.condition:
+            self.config = cfg
+            self.config_version += 1
+            self.preview_cache.clear()
+            self.high_cache.clear()
+            self.failed_high = None
+            self.result = None
+            self.current = None
+            self.condition.notify()
         self.error = None
         return True
 
+    def _endpoints(self, value):
+        r = self.config['render']
+        low, high = int(r['encoder_min']), int(r['encoder_max'])
+        position = (value - low) % (high - low + 1)
+        base = int(math.floor(position))
+        amount = position - base
+        first = low + base
+        second = low + ((base + 1) % (high - low + 1))
+        return (first, second, amount)
+
+    def _compose(self, value, allow_preview=True):
+        first, second, amount = self._endpoints(value)
+        needed = (first,) if amount < 1e-8 else (first, second)
+        for cache, quality in ((self.high_cache, 'full'), (self.preview_cache, 'preview')):
+            if quality == 'preview' and not allow_preview:
+                continue
+            if all(key in cache for key in needed):
+                self.quality = quality + ' / cached'
+                if len(needed) == 1:
+                    return cache[first]
+                return cv2.addWeighted(cache[first], 1.0 - amount, cache[second], amount, 0)
+        self.quality = 'rendering preview'
+        return None
+
     def request(self, value):
-        with self.lock:
+        with self.condition:
             self.request_id += 1
-            self.current = (self.request_id, value, self.config)
-        self.event.set()
+            self.current = (self.request_id, value)
+            self.last_request = time.monotonic()
+            self.failed_high = None
+            self.result = self._compose(value)
+            self.condition.notify()
 
     def poll(self):
         with self.lock:
@@ -66,23 +119,78 @@ class Effect:
         return result
 
     def close(self):
-        self.closed = True
-        self.event.set()
+        with self.condition:
+            self.closed = True
+            self.condition.notify()
         self.worker.join(timeout=2)
 
     def _work(self):
         while True:
-            self.event.wait(); self.event.clear()
-            if self.closed: return
-            with self.lock: ident, value, config = self.current
+            with self.condition:
+                if self.closed: return
+                if self.current is None:
+                    self.condition.wait()
+                    continue
+                ident, value = self.current
+                config = self.config
+                version = self.config_version
+                now = time.monotonic()
+                first, second, amount = self._endpoints(value)
+                required = (first,) if amount < 1e-8 else (first, second)
+                missing_preview = [key for key in required if key not in self.preview_cache]
+                missing_full = ([key for key in required if key not in self.high_cache]
+                                if config['render'].get('refine_full_resolution', False) else [])
+                if missing_preview:
+                    task, target = 'preview', missing_preview[0]
+                elif (missing_full and self.failed_high != (version, value)
+                      and now - self.last_request >= .8):
+                    task, target = 'full', missing_full[0]
+                else:
+                    r = config['render']
+                    low, high = int(r['encoder_min']), int(r['encoder_max'])
+                    # Bound precomputation when the encoder range is customised.
+                    candidates = range(low, high + 1) if high - low <= 40 else ()
+                    missing = [i for i in candidates if i not in self.preview_cache]
+                    if missing:
+                        task, target = 'preview', min(missing, key=lambda i: abs(i-value))
+                    else:
+                        delay = max(.02, .8-(now-self.last_request)) if missing_full and self.failed_high != (version, value) else None
+                        self.condition.wait(timeout=delay)
+                        continue
             try:
-                image = render(config, value)
-                with self.lock:
-                    if ident == self.request_id: self.result = image
-                self.error = None
+                if task == 'preview':
+                    preview = dict(config)
+                    preview['render'] = dict(config['render'])
+                    preview['render']['resolution'] = min(int(config['render']['resolution']), int(config['render'].get('preview_resolution', min(320, int(config['render']['resolution'])))))
+                    image = render(preview, target)
+                else:
+                    image = render(config, target)
+                with self.condition:
+                    if version != self.config_version: continue
+                    if task == 'preview':
+                        self.preview_cache[target] = image
+                    else:
+                        self.high_cache[target] = image
+                        self.high_cache.move_to_end(target)
+                        while len(self.high_cache) > 4: self.high_cache.popitem(last=False)
+                    if self.current:
+                        current_value = self.current[1]
+                        a, b, fraction = self._endpoints(current_value)
+                        needed = (a,) if fraction < 1e-8 else (a, b)
+                        if target in needed:
+                            composed = self._compose(current_value, allow_preview=(task == 'preview'))
+                            if composed is not None:
+                                self.result = composed
+                    self.error = None
             except Exception as exc:
                 LOG.exception('Effect render failed')
-                self.error = str(exc)
+                with self.condition:
+                    if version == self.config_version:
+                        self.error = str(exc)
+                        # Avoid a tight retry loop on invalid settings.
+                        self.failed_high = (version, value)
+                        if task == 'preview':
+                            self.current = None
 
 
 def render(config, encoder):

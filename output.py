@@ -140,7 +140,7 @@ class Output:
         self.calibrating = enabled
         self.dragging = None
         pygame.mouse.set_visible(enabled or not self.fullscreen)
-        pygame.key.set_repeat(250, 30) if enabled else pygame.key.set_repeat()
+        pygame.key.set_repeat(250, 30 if enabled else 60)
         self.dirty = True
 
     def present(self, scene_changed=True):
