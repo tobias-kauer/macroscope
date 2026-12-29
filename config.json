@@ -1,0 +1,8 @@
+{
+  "github_repo": "https://github.com/REPLACE_WITH_OWNER/raspberry-installation.git",
+  "branch": "main",
+  "clk_gpio": 17,
+  "dt_gpio": 27,
+  "button_gpio": 22,
+  "debounce_seconds": 0.005
+}
