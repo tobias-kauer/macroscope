@@ -3,7 +3,7 @@ set -euo pipefail
 SOURCE=$(cd "$(dirname "$0")" && pwd)
 ROOT="$HOME/exhibition"
 mkdir -p "$ROOT/releases/initial" "$ROOT/state" "$HOME/.config/systemd/user" "$HOME/.config/autostart"
-cp "$SOURCE"/{main.py,encoder.py,config.py,output.py,requirements.txt,encoder_test.py} "$ROOT/releases/initial/"
+cp "$SOURCE"/{main.py,encoder.py,config.py,output.py,effect.py,effect.json,requirements.txt,encoder_test.py} "$ROOT/releases/initial/"
 cp "$SOURCE/supervisor.py" "$ROOT/supervisor.py"
 [ -f "$ROOT/config.json" ] || cp "$SOURCE/config.json" "$ROOT/config.json"
 cp "$SOURCE/requirements.txt" "$ROOT/requirements.txt"

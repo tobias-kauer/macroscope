@@ -58,7 +58,7 @@ def update():
         if code: raise RuntimeError('Git clone failed (exit %s)' % code)
         repo = temp / 'repo'
         sha = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
-        for name in ('main.py', 'encoder.py', 'config.py', 'output.py'):
+        for name in ('main.py', 'encoder.py', 'config.py', 'output.py', 'effect.py'):
             subprocess.run([str(PYTHON), '-c', 'import ast,sys; ast.parse(open(sys.argv[1]).read())', str(repo/name)], check=True)
         # Dependencies are deliberately installed separately and must match the running environment.
         installed = (ROOT / 'requirements.txt').read_bytes()

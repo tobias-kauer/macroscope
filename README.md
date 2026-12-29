@@ -1,6 +1,6 @@
 # Raspberry Pi exhibition application
 
-This project displays a number controlled by a rotary encoder. A stable launcher, installed separately from the app, tries Git once per boot, then starts the locally installed version. An update is accepted after it has opened the display and GPIO and drawn frames for five seconds. A candidate that fails this check is discarded and the previous release is launched. This check cannot detect every defect: verify changes on the actual hardware before an exhibition. On power loss during a download the old release remains selected. One update may take ten seconds before offline startup.
+This project renders a provisional reconstruction of the supplied TouchDesigner network controlled by a rotary encoder. A stable launcher, installed separately from the app, tries Git once per boot, then starts the locally installed version. An update is accepted after it has opened the display and GPIO and drawn frames for five seconds. A candidate that fails this check is discarded and the previous release is launched. This check cannot detect every defect: verify changes on the actual hardware before an exhibition. On power loss during a download the old release remains selected. One update may take ten seconds before offline startup.
 
 ## Test the app on your Mac
 
@@ -16,28 +16,45 @@ python main.py
 
 Press **Up** to increase and **Down** to decrease the value. Press **Space** to simulate the encoder button and restart the app with the value reset. Press **Escape** or close the window to exit. For fullscreen, run `python main.py --fullscreen`. Run `deactivate` when finished. GPIO packages and hardware are not needed on the Mac. On other computers, `python main.py --simulate` explicitly enables the same keyboard mode. Raspberry Pi service runs normally with GPIO.
 
+## Stromatolites effect and tuning
+
+`effect.py` renders a **provisional approximation** of the expanded TouchDesigner network. The export identifies `null4` as the displayed TOP and the path through `lookup1`, `lookup2`, composite, threshold, blur, displacement and multiple noise nodes. The saved project container also refers to `./out1`, which is absent from the export, so the intended final display is not completely certain. `encoder` is a Keyboard In CHOP feeding a looping Count CHOP with maximum 20; this app maps clockwise/counterclockwise to increasing/decreasing that 0–20 count. The physical button restarts the app, as before. On Mac use Up/Down and Space.
+
+There is no reference image and TouchDesigner built-in noise algorithms, implicit defaults, colour lookup and blending behavior are not fully specified in the expanded files. The reconstruction uses deterministic interpolated noise, a five-colour substitute palette and contrast stretching; it **is not verified to look identical**. The source has no explicit time expression on the visible path, so it recomputes when the count changes rather than inventing animation. Rendering runs on a background worker and discards obsolete results when turning quickly. Response time and thermal behavior need measurement on the Pi.
+
+Edit `effect.json` on the Mac and press **R** in the app to reload; press **D** to show input, count, configuration path and errors. `render.resolution` (128–1536, default 800) and `render.max_octaves` (1–10, default 5) trade quality for render time; `seed`, `encoder_min`, `encoder_max`, `period_floor`, `palette`, and `reconstruction` contrast percentiles are adjustable. The `nodes` section records parameters found in the export. Numeric `period`, `harmon`, `spread`, `gain`, `exp`, `amp`, `offset`, `seed` for noise nodes, brightness/gamma/contrast/invert/blacklevel for level nodes, threshold/soften, blur size, and displacement weights are used where the approximation implements that node. Expression strings, TouchDesigner flags, colour blend modes, and other recorded values are references only and are not evaluated. Some original nodes and connections are simplified; modifying an unsupported field will not change the picture. `max_octaves` caps node harmonics for performance. The five RGB palette entries and contrast stretch are reconstruction choices rather than recovered TouchDesigner values.
+
+On the Pi, the release's `effect.json` is the default. For durable local tuning, copy it to `~/exhibition/effect.json` (for example `cp ~/exhibition/releases/$(cat ~/exhibition/state/current)/effect.json ~/exhibition/effect.json`), edit that file and press R. It takes precedence over release defaults and is not overwritten by Git updates. `EXHIBITION_EFFECT_CONFIG` can select another file. Invalid JSON or render settings are reported in debug and the journal; the last valid config remains active when reload fails. Back up local tuning before replacing it. To compare faithfully, provide a reference render/recording from the original project and the complete node settings, including defaults.
+
+## Debugging the effect
+
+Press **D** to show or hide the diagnostic overlay, or launch `python main.py --debug` on the Mac. The overlay shows loop FPS (not render throughput or a GPU benchmark), input source, encoder value, display and canvas size, and the calibration file path. Press Tab to open calibration. On Raspberry Pi, view errors with `journalctl --user -u exhibition.service -f`. The overlay reports the encoder count and the active effect configuration; error details are also written to the terminal or journal.
+
 ## Projection and output calibration
 
 The app draws its content onto a square canvas sized to the display, from 640 to 1920 pixels by default. `output.py` is a separate layer that masks the canvas to a circle and maps it to a four-corner quadrilateral on the display. The area outside the mapped image is black. The circle is enabled by default. On a projector, black still emits some light depending on the projector's black level and ambient lighting.
 
-Connect a keyboard to the Pi for calibration, or use the same controls in the Mac simulator. Put the projector in its final position, display the app fullscreen on the intended output, and press **F1**. A circle, crosshair and four corner handles appear. The orange outline is the square surrounding the circle, not the circle's edge.
+Connect a keyboard to the Pi for calibration, or use the same controls in the Mac simulator. Put the projector in its final position, display the app fullscreen on the intended output, and press **Tab** (or **F1**, or Fn + F1 on some keyboards). A circle, crosshair and four corner handles appear. The orange outline is the square surrounding the circle, not the circle's edge.
 
 | Key | Action in calibration |
 | --- | --- |
+| Mouse | Drag a corner handle |
 | `1`–`4` | Select a corner, clockwise from top left |
 | Arrow keys | Move the selected corner one display pixel |
 | Shift + arrow | Move it ten pixels |
 | `C` | Toggle circular masking on or off |
 | `[` / `]` | Decrease or increase the circle radius |
-| `F2` | Save the current calibration |
+| `Enter` or `F2` | Save the current calibration |
 | `F3` | Restore defaults in memory; press F2 to save them |
-| `F1` or Escape | Close calibration and continue running |
+| `Tab`, `F1` or Escape | Close calibration and continue running |
+
+If function keys do not reach the Pi app, use **Tab** with the app focused. If no keyboard shortcut reaches it, from your Mac run `ssh macroscope@macroscope.local 'mkdir -p ~/.config/exhibition && touch ~/.config/exhibition/open-calibration'`. The running app opens calibration within a second; connect a mouse to the Pi to drag handles and press Enter to save. This request works after the updated app has been installed and started. If you use a terminal on the graphical desktop to start it manually, `python main.py --calibrate` opens calibration immediately.
 
 Move the corners until the projected ring aligns with the physical circle; adjust radius for a small safety margin. The corners can correct perspective, skew, scale, position and rotation. Corner moves are constrained to the screen and to convex shapes. If your projector is too oblique, physically reposition it first. This is a planar perspective warp: it does not correct lens distortion, curved surfaces or arbitrary nonlinear deformation. The warp uses bilinear interpolation. Details beyond the canvas resolution cannot be recovered by enlarging the image. Calibrate again if the display resolution, aspect ratio or projector position changes.
 
-Press **F2** after adjusting. Settings are stored in `~/.config/exhibition/output.json` on the machine being used, independently of application releases and Git updates. Mac and Pi have separate settings. Exiting calibration without saving keeps changes only until the app restarts. To reset permanently, use F3 then F2, or delete the settings file while the app is stopped. A keyboard is needed to change these settings; ordinary encoder operation needs no keyboard.
+Press **Enter** after adjusting. Settings are stored in `~/.config/exhibition/output.json` on the machine being used, independently of application releases and Git updates. Mac and Pi have separate settings. Exiting calibration without saving keeps changes only until the app restarts. To reset permanently, use F3 then F2, or delete the settings file while the app is stopped. A keyboard is needed to change these settings; ordinary encoder operation needs no keyboard.
 
-To replace the demo later, render your own content onto `output.scene` (a Pygame surface), and call `output.present()` after drawing. Continue passing events to `output.handle(event)` before app keyboard shortcuts so calibration takes priority. Use `output.scene.get_size()` for the canvas dimensions and position important content inside the circle; the output layer handles masking and mapping. Call `output.present()` when your content changes, or `output.present(scene_changed=False)` for unchanged frames to avoid unnecessary processing. The demo skips the transform while idle. Rendering cost and frame rate depend on display resolution and Pi hardware. To trade detail for speed, set `EXHIBITION_SCENE_SIZE` to a square canvas size between 320 and 4096 before launching. Recalibrate and evaluate image quality and performance on the projector.
+To replace the demo later, render your own content onto `output.scene` (a Pygame surface), and call `output.present()` after drawing. Continue passing events to `output.handle(event)` before app keyboard shortcuts so calibration takes priority. Use `output.scene.get_size()` for the canvas dimensions and position important content inside the circle; the output layer handles masking and mapping. Call `output.present()` when your content changes, or `output.present(scene_changed=False)` for unchanged frames to avoid unnecessary processing. The app skips the transform while idle. Rendering cost and frame rate depend on display resolution and Pi hardware. To trade detail for speed, set `EXHIBITION_SCENE_SIZE` to a square canvas size between 320 and 4096 before launching. Recalibrate and evaluate image quality and performance on the projector.
 
 ### If you installed an earlier version
 
@@ -226,8 +243,8 @@ For initial setup without GitHub, copy this folder by SCP or USB and follow the 
 systemctl --user stop exhibition.service
 release="manual-$(date +%Y%m%d-%H%M%S)"
 mkdir ~/exhibition/releases/"$release"
-cp ~/incoming-exhibition/{main.py,encoder.py,config.py,output.py,encoder_test.py,requirements.txt} ~/exhibition/releases/"$release"/
-~/exhibition/venv/bin/python -m py_compile ~/exhibition/releases/"$release"/{main,encoder,config,output}.py
+cp ~/incoming-exhibition/{main.py,encoder.py,config.py,output.py,effect.py,effect.json,encoder_test.py,requirements.txt} ~/exhibition/releases/"$release"/
+~/exhibition/venv/bin/python -m py_compile ~/exhibition/releases/"$release"/{main,encoder,config,output,effect}.py
 cp ~/exhibition/state/current ~/exhibition/state/previous
 printf '%s\n' "$release" > ~/exhibition/state/current
 systemctl --user reset-failed exhibition.service

@@ -22,8 +22,11 @@ class Output:
         self.dirty = True
         self.path = Path(os.environ.get('EXHIBITION_OUTPUT_CONFIG', Path.home() / '.config/exhibition/output.json'))
         self.calibrating = False
+        self.dragging = None
+        self.fullscreen = bool(screen.get_flags() & pygame.FULLSCREEN)
         self.selected = 0
         self.message = ''
+        self.debug_lines = []
         side = min(self.width, self.height) * .85
         dx, dy = side / self.width / 2, side / self.height / 2
         self.defaults = {'circle': True, 'radius': .48, 'corners': [[.5-dx,.5-dy],[.5+dx,.5-dy],[.5+dx,.5+dy],[.5-dx,.5+dy]]}
@@ -84,19 +87,37 @@ class Output:
             self.message = 'Save failed: ' + str(exc)
 
     def handle(self, event):
-        """Return True when calibration consumes this keyboard event."""
-        if event.type != pygame.KEYDOWN: return False
-        if event.key == pygame.K_F1:
-            self.calibrating = not self.calibrating
+        """Consume calibration input before the application sees it."""
+        if event.type == pygame.KEYDOWN and event.key in (pygame.K_F1, pygame.K_TAB):
+            self.set_calibration(not self.calibrating)
             self.dirty = True
             return True
         if not self.calibrating: return False
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            x, y = event.pos
+            distances = [(int(p[0])-x)**2 + (int(p[1])-y)**2 for p in self.points]
+            nearest = min(range(4), key=distances.__getitem__)
+            if distances[nearest] <= 45**2:
+                self.selected = self.dragging = nearest
+            self.dirty = True
+            return True
+        if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            self.dragging = None
+            return True
+        if event.type == pygame.MOUSEMOTION and self.dragging is not None:
+            candidate = json.loads(json.dumps(self.settings))
+            candidate['corners'][self.dragging] = [max(0, min(1, event.pos[0] / max(1, self.width-1))), max(0, min(1, event.pos[1] / max(1, self.height-1)))]
+            if self.valid(candidate):
+                self.settings = candidate
+                self._rebuild()
+            return True
+        if event.type != pygame.KEYDOWN: return False
         self.dirty = True
         if event.key == pygame.K_ESCAPE:
-            self.calibrating = False
+            self.set_calibration(False)
         elif event.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4):
             self.selected = event.key - pygame.K_1
-        elif event.key == pygame.K_F2: self.save()
+        elif event.key in (pygame.K_F2, pygame.K_RETURN, pygame.K_KP_ENTER): self.save()
         elif event.key == pygame.K_F3:
             self.settings = json.loads(json.dumps(self.defaults)); self._rebuild(); self.message = 'Defaults restored; F2 saves'
         elif event.key == pygame.K_c:
@@ -114,6 +135,13 @@ class Output:
             if self.valid(candidate):
                 self.settings = candidate; self._rebuild()
         return True
+
+    def set_calibration(self, enabled):
+        self.calibrating = enabled
+        self.dragging = None
+        pygame.mouse.set_visible(enabled or not self.fullscreen)
+        pygame.key.set_repeat(250, 30) if enabled else pygame.key.set_repeat()
+        self.dirty = True
 
     def present(self, scene_changed=True):
         # Static scenes can skip the warp and display update until something changes.
@@ -141,11 +169,15 @@ class Output:
                 point = (int(p[0]), int(p[1]))
                 pygame.draw.circle(self.screen, (255,255,255) if i == self.selected else (255,180,30), point, 7)
                 self.screen.blit(self.font.render(str(i+1), True, (255,255,255)), (point[0]+8, point[1]+8))
-            lines = ['CALIBRATION  F1/Esc: exit   1-4: corner   arrows: move   Shift: fast',
-                     'C: circle on/off   [ ]: radius   F2: save   F3: defaults', self.message]
+            lines = ['CALIBRATION  Tab/Esc: exit   drag corners or 1-4 + arrows   Shift: fast',
+                     'C: circle on/off   [ ]: radius   Enter: save   F3: defaults', self.message]
             for i, line in enumerate(lines):
                 if line:
                     text = self.font.render(line, True, 'white', 'black')
                     self.screen.blit(text, (8, 8 + i*23))
+        elif self.debug_lines:
+            for i, line in enumerate(self.debug_lines):
+                text = self.font.render(line, True, 'white', 'black')
+                self.screen.blit(text, (8, 8 + i*23))
         pygame.display.flip()
         self.dirty = False
